@@ -1051,6 +1051,36 @@ fn foreground_exe() -> (String, HWND) {
     (window_exe(fg), fg)
 }
 
+/// Whether the window in front fills `monitor` edge to edge: a game (exclusive or borderless),
+/// a full-screen video, a slideshow. Windows only says so (ABN_FULLSCREENAPP) as that starts,
+/// and not for every borderless game, so the island asks this itself too. The desktop, the
+/// taskbar, maximized windows and the island's own windows don't count.
+fn front_fills(monitor: HMONITOR) -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() || IsZoomed(fg).as_bool() || MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) != monitor {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid == GetCurrentProcessId() {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(fg, &mut class).max(0) as usize;
+        if matches!(String::from_utf16_lossy(&class[..n]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            return false;
+        }
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut r = RECT::default();
+        if !GetMonitorInfoW(monitor, &mut mi).as_bool() || GetWindowRect(fg, &mut r).is_err() {
+            return false;
+        }
+        let m = mi.rcMonitor;
+        r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
 /// Whether a visible window of another app sits above `h` and overlaps it. Menus and
 /// tooltips don't count (they close by themselves), nor do windows Windows has hidden.
 fn covered(h: HWND) -> bool {
@@ -1096,7 +1126,10 @@ fn covered(h: HWND) -> bool {
 
 /// Another app came to the front: make sure it didn't land on top of the island.
 unsafe extern "system" fn on_foreground(_: windows::Win32::UI::Accessibility::HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-    with_app(|a| a.keep_on_top());
+    with_app(|a| {
+        a.each_view(|v| v.refresh_fullscreen());
+        a.keep_on_top();
+    });
 }
 
 fn bring_forward(h: HWND) {
@@ -2496,12 +2529,18 @@ impl App {
         }
     }
 
-    fn set_fullscreen(&mut self, fs: bool) {
-        let (exe, fg) = foreground_exe();
+    /// Whether something full screen is in front on this island's screen. Asked when Windows
+    /// says something went full screen, when another app comes to the front, and every
+    /// ONTOP_MS (a game already running when the island starts gets no notice from Windows).
+    fn refresh_fullscreen(&mut self) {
+        let (exe, _) = foreground_exe();
         // Screenshot tools cover the screen too; stay visible so the island can be captured.
         let tool = matches!(exe.as_str(), "snippingtool.exe" | "screenclippinghost.exe" | "sharex.exe" | "screensketch.exe");
-        let same_monitor = unsafe { MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) } == self.monitor;
-        self.fullscreen = fs && !tool && same_monitor;
+        let fs = !tool && front_fills(self.monitor);
+        if fs != self.fullscreen {
+            util::log(&format!("full screen {}: {exe}", if fs { "in front" } else { "gone" }));
+        }
+        self.fullscreen = fs;
         self.update_visibility();
     }
 
@@ -7101,6 +7140,8 @@ impl App {
                 unsafe {
                     SetTimer(Some(main_hwnd()), T_ONTOP, ONTOP_MS, None);
                 }
+                // First: an island hidden for a game must not be put back on top of it.
+                self.each_view(|v| v.refresh_fullscreen());
                 self.keep_on_top();
             }
             T_CLICK => {
@@ -9821,7 +9862,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_APP_APPBAR => {
             if wp.0 as u32 == ABN_FULLSCREENAPP {
-                with_app(|a| a.set_fullscreen(lp.0 != 0));
+                with_app(|a| {
+                    a.each_view(|v| v.refresh_fullscreen());
+                });
             }
             return LRESULT(0);
         }
