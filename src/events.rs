@@ -69,6 +69,18 @@ pub enum Event {
     GitHub(Vec<crate::github::Note>),
     /// The CPU or GPU has been running hot for a while.
     Heat(crate::heat::Heat),
+    /// Football: a fresh snapshot of your teams' and leagues' matches and tables.
+    Football(crate::football::Data),
+    /// Football moments worth a card (kick-off, goals, full time…).
+    FootballMoments(Vec<crate::football::Update>),
+    /// Teams found for what was typed in the Football tab's search.
+    FootballSearch(String, Vec<crate::football::Hit>),
+    /// Every league and cup there is to follow.
+    FootballLeagues(Vec<crate::football::LeagueInfo>),
+    /// A team's crest (None: it has none).
+    FootballCrest(String, Option<Art>),
+    /// One match in full (stats, lineups, events, report), asked for by opening it.
+    FootballSheet(crate::matchsheet::Sheet),
     /// The microphone was muted or unmuted, or a restart for an update started or stopped
     /// waiting (for the panels beside the island).
     Glance,

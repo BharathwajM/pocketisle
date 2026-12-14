@@ -117,7 +117,7 @@ pub fn ms_to_next_minute() -> u32 {
 }
 
 /// Windows' "Short time" setting: `iTime` is "1" for 24-hour.
-fn uses_24h() -> bool {
+pub fn uses_24h() -> bool {
     use windows::core::w;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
     let mut buf = [0u16; 4];

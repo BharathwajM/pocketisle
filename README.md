@@ -19,6 +19,7 @@ into a full panel when you hover over it. One ~3 MB exe, no web view.
 - [Side panels](#side-panels)
 - [Claude Code and Codex](#claude-code-and-codex)
 - [The tabs](#the-tabs)
+- [Sports](#sports)
 - [Pokémon on the island](#pokémon-on-the-island)
 - [Install and build](#install-and-build)
 - [Demo mode](#demo-mode)
@@ -64,13 +65,13 @@ at a glance:
 |---|---|
 | **Left wing** | Your Claude and Codex limits, or the song while music plays |
 | **Right wing** | Your next calendar event |
-| **Left corner** | Your Pokémon team (animated), your level and today's challenges |
+| **Left corner** | Your favourite team: its live score, next match or last result (see [Sports](#sports)) |
 | **Right corner** | CPU, memory, GPU and ping |
 | **Between, left** | How hot the PC is running |
 | **Between, right** | Your Bluetooth devices and their batteries |
 
 Rest the pointer on a panel (or click it) and it grows into a small island of its own with
-what the matching tab shows: the Usage, Calendar, Music, Pokédex or System tab, a temperature
+what the matching tab shows: the Usage, Calendar, Music, Football or System tab, a temperature
 dashboard, or each Bluetooth device with its battery. It closes when you move away or click it
 again. The Bluetooth panel asks a device connected over Bluetooth LE (an iPhone, for one) for
 its battery directly, because Windows' own copy can be hours old.
@@ -106,9 +107,11 @@ Codex's plan limits (below).
 
 Hover over the island and it opens. The tabs along the top are styled like YASB's round
 buttons; the selected one widens to show its name, and a dot marks a tab with something
-going on. There are twelve: **Music**, **Usage**, **Calendar**, **System**, **Weather**,
-**Shelf**, **Pokédex**, **Battle** and **Games**, then **Home**, **Controls** and **Power** at
-the right. The Pokédex and Battle tabs are under [Pokémon on the island](#pokémon-on-the-island).
+going on. There are thirteen: **Music**, **Usage**, **Calendar**, **System**, **Weather**,
+**Football**, **Shelf**, **Pokédex**, **Battle** and **Games**, then **Home**, **Controls** and
+**Power** at the right. The Pokédex and Battle tabs are under
+[Pokémon on the island](#pokémon-on-the-island), and Sports has a section of its own
+([Sports](#sports)).
 
 A tab a [side panel](#side-panels) already shows leaves the island and opens from its panel
 instead: with the default `"wings"`, that's Music, Usage (when you track Claude or Codex)
@@ -123,6 +126,79 @@ own tabs as the island shows them then.
 | <img src="docs/media/tab-system.png" width="420" alt="The PC panel opened, as the System tab"><br>**System**: CPU, memory, GPU and disk with live graphs, network and ping, Bluetooth batteries, and the top apps (close one from here). Click a box for a detail page. | <img src="docs/media/tab-shelf.png" width="420" alt="Shelf tab"><br>**Shelf**: drop files on the island to keep them handy, then drag them out again. Below, the last 20 things you copied; click one to copy it again. |
 | <img src="docs/media/tab-home.png" width="420" alt="Home tab"><br>**Home**: shortcuts, plus notes and to-dos you can type straight into the island. | <img src="docs/media/tab-controls.png" width="420" alt="Controls tab"><br>**Controls**: Do Not Disturb, mute, mic mute, screenshot, the touch keyboard, dark mode, brightness / volume / mic sliders, a break reminder, the sound output, and Wallpaper Engine's wallpaper of the day. |
 | <img src="docs/media/tab-games.png" width="420" alt="Games tab"><br>**Games**: play DS, GBA and Game Boy games you own, in a window of their own (melonDS and mGBA cores), with your last five listed. No games come with Pocket Isle. | <img src="docs/media/tab-power.png" width="420" alt="Power tab"><br>**Power**: lock, sign out, sleep, hibernate, restart and shut down, with your uptime. |
+
+## Sports
+
+The **Sports** tab follows your teams and players in fifteen sports, with data from ESPN's
+public scoreboard (free, no account or key):
+
+- **Your favourite team**: one team gets the big card at the top, in its own colours (the
+  whole tab takes them on): its live score with the minute and who scored, or its next match
+  with a countdown, plus its last five results and the next few fixtures. A favourite driver
+  or golfer gets their place in the race or tournament instead, and the podium below.
+  The ‹ › on its edges step through everything else you follow, sport by sport: any team or
+  player (its form and place in a table) or league (its leader and its next match).
+  Pick a league there and the list below it is that league's whole season: every result
+  and every fixture left, each with its day and kick-off time, a page at a time.
+- **Sports, then leagues**: Matches and Tables open with a row of the sports you follow (your
+  favourite's first); under it, that sport's leagues, teams and players.
+- **The match page**: click the big card, or *Stats & lineups* in a match's details, for the
+  match in full: the score, then **Overview** (the goals and red cards, the top players, the
+  ground, crowd and referee), **Stats** (possession, shots, corners, passes, tackles… side by
+  side), **Lineups** (both XIs on a pitch in their formations, with goals, cards and changes,
+  and the bench), **Timeline** (every goal, card and change), ESPN's **Report** and the
+  **Commentary**. Before kick-off it's a preview: the bookmakers' chances, each side's last five,
+  their last meetings, their top players this season, and a likely XI (each side's lineup from
+  its last game) until the real lineups come out about an hour before. It's fetched when you
+  open it (again every minute while it's live). Each sport gets its own: cricket's scorecard
+  (every batter's runs, balls, fours, sixes, strike rate and how they were out; every bowler's
+  overs, maidens, runs, wickets and economy; extras and who didn't bat), each innings with its
+  best with bat and ball, the toss, both XIs with the captain and keeper, and the match notes;
+  basketball's score by quarter and box score (minutes, points, rebounds, assists, shooting,
+  plus-minus); American football's scoring plays and passing, rushing, receiving, defence and
+  kicking; ice hockey's score by period, goals and penalties, skaters and goalies; and team
+  stats chosen for the sport (fewer is better for fouls, turnovers and penalties).
+- **Matches**: live, upcoming and results, grouped by day, for your teams only or your leagues
+  too. Click a match for where it's played, the goals and red cards minute by minute, and a
+  link to it on ESPN. Cricket shows each side's runs, tennis the sets, a fight how it ended,
+  and a race or golf tournament the leader (and where your player is), opening to the top ten.
+- **Tables**: the whole table of each league you follow on one page, with the columns its sport
+  uses (football's played-won-drawn-lost, AFL's percentage, the NBA's win percentage and games
+  behind, the NHL's overtime losses, cricket's net run rate, the F1 drivers' and constructors'
+  points, the PGA Tour's leaderboard) (two columns for big ones
+  like the Champions League) and your teams highlighted. In football, places are coloured by where they
+  lead: Champions League blue, Europa League orange, Conference League green, relegation red.
+  Where ESPN marks no Conference League place (England), the place after the Europa League
+  shows as "Conference (likely)". Above a league table, the title race: who leads, by how
+  much, the games left and who can still catch them (or that they're champions). Point at a
+  team to follow it from there.
+- **Follow**: pick a sport (football, cricket, AFL, rugby league, rugby union, basketball,
+  American football, baseball, ice hockey, tennis, golf, motor racing, MMA, lacrosse or
+  volleyball), then search its teams, players and leagues or browse them all (football's by
+  continent and country, cricket's by kind). Star a team or player to make them your favourite,
+  or follow as many as you like, from any mix of sports. A cricket team brings its matches on
+  today and this season's series named after it. Cricket's big competitions (the IPL, Big Bash,
+  The Hundred, SA20, PSL, the World Cups, the Sheffield Shield, the Ranji Trophy and more) are
+  always listed; search finds any other, by name or short form ("IPL", "WBBL").
+  The ↻ button fetches everything again.
+
+Cards pop up for your teams' matches: 15 minutes before your favourite starts, the start,
+every goal (football, ice hockey and lacrosse: green when it's yours, red against; sports that
+score every minute get no card per score), red cards, half-time and the final result (for a
+race or tournament, who won and where your player finished). Scores
+are checked every 30 seconds while one of your matches is on, and fixtures, results and tables
+every 20 minutes. With the corner [side panels](#side-panels) on, your team's match sits in
+the left corner and the tab opens from there. The corner turns through your teams by itself
+(the mouse wheel over it, or its ‹ ›, flip it by hand): each one's next match with its day
+and kick-off time, then its last result. Sports' **Corner** tab picks which teams it shows,
+whether it shows the next match, the last result, the form and the place in the table, and
+how long it stays on each (5, 8, 15 or 30 seconds; a live match at least 20). Sports'
+**Live** tab lists every match on now among the teams and leagues you follow (the score,
+the minute and who scored, every 30 seconds) and those starting in the next 12 hours, each
+with a switch for the corner: while a match switched on is played the corner stays on it
+(turning between several), then goes back to your teams. Your teams' matches start on. What you
+follow is kept in `%USERPROFILE%\.config\pocketisle\football.json`, the Corner tab's
+choices in `football_corner.json` beside it.
 
 ## Pokémon on the island
 
@@ -896,6 +972,8 @@ Unlike Island, Pocket Isle stays visible in screenshots and screen recordings.
 | `outbreaks` | `true` | Now and then one species turns up again and again for an hour |
 | `raids` | `true` | On weekends a strong legendary raids the island: battle it, then catch it |
 | `heat_peek` / `heat_gpu_c` | `true` / `85` | Peek when the CPU or GPU runs hot for a while (the GPU at this °C or more) |
+| `football` | `true` | The [Sports](#sports) tab: your favourite team and the teams and leagues you follow, in any sport |
+| `football_cards` | `true` | Cards for your teams' matches: kick-off, goals, red cards, full time, and 15 minutes before your favourite kicks off |
 | `daily_wallpaper` | `true` | With Wallpaper Engine: a different wallpaper from your library on each screen every morning |
 | `agent_status_in_pill` | `false` | Show what Claude / Codex are doing in the pill and a card when they finish; off = only when they need you |
 | `animate_equalizer` | `true` | Animate the bars and the tide while music plays |

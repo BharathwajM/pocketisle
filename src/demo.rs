@@ -26,6 +26,29 @@ pub fn dir() -> PathBuf {
         .join("demo")
 }
 
+/// `POCKETISLE_DEMO_SCREEN=n`: a still rather than the tour, on screen n (0 the main one,
+/// 1 the next…), with no backdrop, for pictures of one panel held open by
+/// `POCKETISLE_DEMO_OPEN`. `POCKETISLE_DEMO_DROP` moves the island that many pixels down, clear
+/// of your own island on that screen.
+pub fn screen() -> Option<usize> {
+    if !util::demo() {
+        return None;
+    }
+    std::env::var("POCKETISLE_DEMO_SCREEN").ok()?.parse().ok()
+}
+
+pub fn drop_px() -> i32 {
+    std::env::var("POCKETISLE_DEMO_DROP").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+/// `POCKETISLE_DEMO_FB=view[:search]`: the Football view the still shows (0 matches, 1 tables,
+/// 2 follow), and what's typed in its search.
+pub fn football_view() -> Option<(u8, String)> {
+    let v = std::env::var("POCKETISLE_DEMO_FB").ok()?;
+    let (view, q) = v.split_once(':').unwrap_or((&v, ""));
+    Some((view.parse().ok()?, q.to_string()))
+}
+
 fn now_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
 }
@@ -64,6 +87,10 @@ pub fn prepare() {
         ] {
             o.insert(k.to_string(), v);
         }
+        // A still on one screen, beside your own island there: only that screen.
+        if screen().is_some() {
+            o.insert("all_monitors".to_string(), serde_json::json!(false));
+        }
         // Other side panels ("wings", "corners", "off"), for pictures of each.
         if let Ok(v) = std::env::var("POCKETISLE_DEMO_SIDES") {
             o.insert("side_panels".to_string(), serde_json::json!(v));
@@ -71,6 +98,30 @@ pub fn prepare() {
     }
     let _ = std::fs::write(d.join("config.json"), serde_json::to_string_pretty(&cfg).unwrap_or_default());
     let _ = std::fs::copy(real.join("pokedex.json"), d.join("pokedex.json"));
+    // Sports: a made-up favourite, a country, a club, an NBA team and four leagues (the scores
+    // are real).
+    let football = serde_json::json!({
+        "favourite": { "id": "359", "name": "Arsenal", "abbr": "ARS", "league": "eng.1", "national": false },
+        "teams": [
+            { "id": "628", "name": "Australia", "abbr": "AUS", "league": "fifa.world", "national": true },
+            { "id": "364", "name": "Liverpool", "abbr": "LIV", "league": "eng.1", "national": false },
+            { "id": "basketball/nba:13", "name": "Los Angeles Lakers", "abbr": "LAL", "league": "basketball/nba", "national": false },
+            { "id": "cricket:2", "name": "Australia", "abbr": "AUS", "league": "", "national": false },
+            { "id": "racing:4665", "name": "Max Verstappen", "abbr": "", "league": "racing/f1", "national": false }
+        ],
+        "leagues": [
+            { "slug": "eng.1", "name": "Premier League" },
+            { "slug": "uefa.champions", "name": "Champions League" },
+            { "slug": "basketball/nba", "name": "NBA" },
+            { "slug": "hockey/nhl", "name": "NHL" },
+            { "slug": "cricket/8044", "name": "Big Bash League" },
+            { "slug": "racing/f1", "name": "F1" },
+            { "slug": "golf/pga", "name": "PGA Tour" },
+            { "slug": "mma/ufc", "name": "UFC" },
+            { "slug": "tennis/atp", "name": "ATP" }
+        ]
+    });
+    let _ = std::fs::write(d.join("football.json"), football.to_string());
 
     let notes = serde_json::json!([
         { "text": "Water the plants 🌱", "done": true },

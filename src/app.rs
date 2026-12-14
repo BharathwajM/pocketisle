@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 mod battle_fx;
 mod battle_ui;
+mod football_ui;
 mod sides;
 
 use windows::core::{w, Result, HSTRING, PCWSTR, PWSTR};
@@ -296,6 +297,8 @@ struct Agent {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Btn {
     Bt(battle_ui::BtBtn),
+    /// The Football tab's buttons.
+    Fb(football_ui::FbBtn),
     Prev,
     PlayPause,
     Next,
@@ -421,6 +424,7 @@ enum Tab {
     Calendar,
     System,
     Weather,
+    Football,
     Shelf,
     Dex,
     Battle,
@@ -430,9 +434,9 @@ enum Tab {
     Power,
 }
 
-const TABS: [Tab; 12] = [Tab::Media, Tab::Usage, Tab::Calendar, Tab::System, Tab::Weather, Tab::Shelf, Tab::Dex, Tab::Battle, Tab::Game, Tab::Home, Tab::Controls, Tab::Power];
+const TABS: [Tab; 13] = [Tab::Media, Tab::Usage, Tab::Calendar, Tab::System, Tab::Weather, Tab::Football, Tab::Shelf, Tab::Dex, Tab::Battle, Tab::Game, Tab::Home, Tab::Controls, Tab::Power];
 /// Tabs from this index on sit at the right, like the bar's right-hand widgets.
-const RIGHT_TABS: usize = 9;
+const RIGHT_TABS: usize = 10;
 const TAB_H: f32 = 30.0;
 /// Width of the permission prompt.
 const DEC_W: f32 = 430.0;
@@ -461,6 +465,7 @@ impl Tab {
             Tab::Calendar => G_CAL,
             Tab::System => G_CPU,
             Tab::Weather => G_WEATHER,
+            Tab::Football => football_ui::G_BALL,
             Tab::Shelf => G_SHELF,
             Tab::Dex => G_DEX,
             Tab::Battle => G_SWORDS,
@@ -477,6 +482,7 @@ impl Tab {
             Tab::Calendar => "Calendar",
             Tab::System => "System",
             Tab::Weather => "Weather",
+            Tab::Football => "Sports",
             Tab::Shelf => "Shelf",
             Tab::Dex => "Pokédex",
             Tab::Battle => "Battle",
@@ -748,8 +754,6 @@ struct App {
     /// picker's page), the league region shown, and the ball thrown last in battle.
     battle: Option<battle_ui::BattleView>,
     battle_strips: HashMap<String, Option<Sprite>>,
-    /// The team's animated sprites, sized for the side panel.
-    side_strips: HashMap<String, Option<Sprite>>,
     team_pick: Option<usize>,
     pick_page: usize,
     league_region: usize,
@@ -884,6 +888,8 @@ struct App {
     /// doesn't show the same alert again.
     usage_alerted: HashMap<String, (u8, Option<i64>)>,
     usage_tx: Sender<UsageCmd>,
+    /// The Football tab: what you follow, the latest matches and tables, the search.
+    fb: football_ui::Fb,
 
     cal: Calendar,
     cal_today: Vec<String>,
@@ -910,7 +916,17 @@ struct Placement {
 }
 
 fn placement(theme: &Theme, cfg: &Config) -> Placement {
-    placement_on(unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) }, theme, cfg)
+    let primary = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+    // A demo still on another screen (see demo::screen).
+    let mon = match crate::demo::screen() {
+        Some(n) if n > 0 => other_monitors(primary).get(n - 1).copied().unwrap_or(primary),
+        _ => primary,
+    };
+    let mut p = placement_on(mon, theme, cfg);
+    if util::demo() {
+        p.y += crate::demo::drop_px();
+    }
+    p
 }
 
 /// Every screen but `main`.
@@ -1051,6 +1067,43 @@ fn foreground_exe() -> (String, HWND) {
     (window_exe(fg), fg)
 }
 
+/// Whether the window in front fills `monitor` edge to edge: a game (exclusive or borderless),
+/// a full-screen video, a slideshow. Windows only says so (ABN_FULLSCREENAPP) as that starts,
+/// and not for every borderless game, so the island asks this itself too. The desktop, the
+/// taskbar, maximized windows and the island's own windows don't count.
+fn front_fills(monitor: HMONITOR) -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() || MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) != monitor {
+            return false;
+        }
+        // A maximized window (which can fill the screen when the taskbar hides itself) keeps
+        // its title bar or resize border. A browser's full-screen video still says it's
+        // maximized (Chrome, Edge, Brave) but has dropped both, so it counts.
+        let style = GetWindowLongW(fg, GWL_STYLE) as u32;
+        if IsZoomed(fg).as_bool() && style & (WS_CAPTION.0 | WS_THICKFRAME.0) != 0 {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid == GetCurrentProcessId() {
+            return false;
+        }
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(fg, &mut class).max(0) as usize;
+        if matches!(String::from_utf16_lossy(&class[..n]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            return false;
+        }
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut r = RECT::default();
+        if !GetMonitorInfoW(monitor, &mut mi).as_bool() || GetWindowRect(fg, &mut r).is_err() {
+            return false;
+        }
+        let m = mi.rcMonitor;
+        r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
 /// Whether a visible window of another app sits above `h` and overlaps it. Menus and
 /// tooltips don't count (they close by themselves), nor do windows Windows has hidden.
 fn covered(h: HWND) -> bool {
@@ -1096,7 +1149,10 @@ fn covered(h: HWND) -> bool {
 
 /// Another app came to the front: make sure it didn't land on top of the island.
 unsafe extern "system" fn on_foreground(_: windows::Win32::UI::Accessibility::HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-    with_app(|a| a.keep_on_top());
+    with_app(|a| {
+        a.each_view(|v| v.refresh_fullscreen());
+        a.keep_on_top();
+    });
 }
 
 fn bring_forward(h: HWND) {
@@ -1897,6 +1953,7 @@ impl App {
                     battle_ui::BATTLE_H
                 }
             }
+            Tab::Football => self.fb_height(),
             Tab::Game => {
                 let rows = self.games.len().clamp(1, GAME_ROWS) as f32;
                 let playing = if self.game_child.is_some() { 52.0 } else { 0.0 };
@@ -1961,6 +2018,7 @@ impl App {
                 (worst >= self.cfg.usage_critical).then_some(self.theme.bad)
             }
             Tab::Media if self.playing => Some(self.tint.unwrap_or(self.theme.accent).a(0.8)),
+            Tab::Football if self.fb_live() => Some(self.theme.good),
             _ => None,
         }
     }
@@ -2496,12 +2554,18 @@ impl App {
         }
     }
 
-    fn set_fullscreen(&mut self, fs: bool) {
-        let (exe, fg) = foreground_exe();
+    /// Whether something full screen is in front on this island's screen. Asked when Windows
+    /// says something went full screen, when another app comes to the front, and every
+    /// ONTOP_MS (a game already running when the island starts gets no notice from Windows).
+    fn refresh_fullscreen(&mut self) {
+        let (exe, _) = foreground_exe();
         // Screenshot tools cover the screen too; stay visible so the island can be captured.
         let tool = matches!(exe.as_str(), "snippingtool.exe" | "screenclippinghost.exe" | "sharex.exe" | "screensketch.exe");
-        let same_monitor = unsafe { MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) } == self.monitor;
-        self.fullscreen = fs && !tool && same_monitor;
+        let fs = !tool && front_fills(self.monitor);
+        if fs != self.fullscreen {
+            util::log(&format!("full screen {}: {exe}", if fs { "in front" } else { "gone" }));
+        }
+        self.fullscreen = fs;
         self.update_visibility();
     }
 
@@ -2876,6 +2940,12 @@ impl App {
                 Event::GamePicked(path) => self.game_picked(path),
                 Event::Download { path, size } => self.download_card(path, size),
                 Event::GitHub(notes) => self.github_cards(notes),
+                Event::Football(d) => self.fb_data(d),
+                Event::FootballMoments(u) => self.fb_moments(u),
+                Event::FootballSearch(q, hits) => self.fb_search_result(q, hits),
+                Event::FootballLeagues(l) => self.fb.leagues = l,
+                Event::FootballSheet(s) => self.fb_sheet(s),
+                Event::FootballCrest(id, art) => self.fb_crest(id, art),
                 Event::Heat(h) => self.heat_card(h),
                 Event::Glance => {}
                 Event::ScanProgress => self.dirty = true,
@@ -3368,7 +3438,7 @@ impl App {
         if let Some(s) = self.dragging {
             self.slide(s, x);
         }
-        let hot = self.buttons.iter().find(|(r, _)| r.contains(x, y)).map(|(_, b)| *b);
+        let hot = self.button_at(x, y);
         if hot != self.hot {
             self.hot = hot;
             self.dirty = true;
@@ -3564,6 +3634,9 @@ impl App {
 
     /// A key typed while adding a note (Esc stops, Enter adds it).
     fn note_key(&mut self, unit: u16) {
+        if self.fb.typing {
+            return self.fb_key(unit);
+        }
         if !self.note_typing {
             return;
         }
@@ -3590,8 +3663,9 @@ impl App {
 
     /// The island lost the keyboard (you clicked somewhere else): stop typing.
     fn note_blur(&mut self) {
-        if self.note_typing {
+        if self.note_typing || self.fb.typing {
             self.note_typing = false;
+            self.fb.typing = false;
             self.dirty = true;
             self.leave_later(300);
         }
@@ -6444,6 +6518,12 @@ impl App {
         }
     }
 
+    /// The button under the pointer: the innermost one, where one sits inside another (a
+    /// Follow button on a row that lights up as a whole).
+    fn button_at(&self, x: f32, y: f32) -> Option<Btn> {
+        innermost(&self.buttons, x, y)
+    }
+
     /// Double-click on the island (not on a button or a Pokémon): play / pause.
     fn double_click(&mut self, lp: LPARAM) {
         let (x, y) = self.logical(lp);
@@ -6580,7 +6660,7 @@ impl App {
         }
         match self.mode {
             Mode::Card => {
-                let hit = self.buttons.iter().find(|(r, _)| r.contains(x, y)).map(|(_, b)| *b);
+                let hit = self.button_at(x, y);
                 if let (Some(b @ (Btn::CardFolder | Btn::CardShelf)), Some(CardKind::Download(p))) = (hit, self.card.as_ref().map(|c| c.kind.clone())) {
                     self.next_card();
                     if b == Btn::CardFolder {
@@ -6615,12 +6695,12 @@ impl App {
                 self.schedule_expiry();
             }
             Mode::Decision => {
-                if let Some((_, Btn::Decide(which))) = self.buttons.iter().find(|(r, _)| r.contains(x, y)).copied() {
+                if let Some(Btn::Decide(which)) = self.button_at(x, y) {
                     self.answer(0, which);
                 }
             }
             Mode::Expanded => {
-                if let Some((_, b)) = self.buttons.iter().find(|(r, _)| r.contains(x, y)).copied() {
+                if let Some(b) = self.button_at(x, y) {
                     self.press(b);
                 } else {
                     self.defer_click(false);
@@ -6748,6 +6828,7 @@ impl App {
                 }
             }
             Btn::Bt(b) => self.bt_click(b),
+            Btn::Fb(b) => self.fb_click(b),
             Btn::DexPage(d) if self.dex_legends => {
                 let pages = pokemon::legends_by_region().len() as i32;
                 self.legend_page = (self.legend_page as i32 + d).rem_euclid(pages) as usize;
@@ -6874,8 +6955,8 @@ impl App {
         }
         let (x, y) = self.logical(lp);
         self.shelf_dragged = false;
-        self.shelf_press = match self.buttons.iter().find(|(r, _)| r.contains(x, y)) {
-            Some((_, Btn::ShelfFile(i))) => Some((*i, x, y)),
+        self.shelf_press = match self.button_at(x, y) {
+            Some(Btn::ShelfFile(i)) => Some((i, x, y)),
             _ => None,
         };
         let hit = self.buttons.iter().find(|(r, b)| matches!(b, Btn::Slider(_)) && r.contains(x, y)).map(|(_, b)| *b);
@@ -7041,6 +7122,10 @@ impl App {
     }
 
     fn wheel(&mut self, delta: i16) {
+        // A Football list with more pages turns them instead of the volume.
+        if self.expanded && self.tab == Tab::Football && self.fb_wheel(delta) {
+            return;
+        }
         if let Some(a) = &self.audio {
             let step = self.cfg.volume_step.clamp(1, 20) as i32;
             if let Some((level, muted)) = a.step(if delta > 0 { step } else { -step }) {
@@ -7074,7 +7159,7 @@ impl App {
                 }
             }
             T_LEAVE => {
-                if !self.hover && !self.note_typing {
+                if !self.hover && !self.note_typing && !self.fb.typing {
                     self.expanded = false;
                 }
             }
@@ -7097,10 +7182,13 @@ impl App {
             }
             T_WILD => self.wild_timer(),
             T_DEMO => self.demo_step(),
+            football_ui::T_FB_SEARCH => self.fb_search_now(),
             T_ONTOP => {
                 unsafe {
                     SetTimer(Some(main_hwnd()), T_ONTOP, ONTOP_MS, None);
                 }
+                // First: an island hidden for a game must not be put back on top of it.
+                self.each_view(|v| v.refresh_fullscreen());
                 self.keep_on_top();
             }
             T_CLICK => {
@@ -7722,6 +7810,7 @@ impl App {
                 self.art_thumb = self.art.as_ref().and_then(|a| self.r.bitmap(&sides::thumb(a)));
                 self.card_bmp = self.card.as_ref().and_then(|c| c.icon.as_ref()).and_then(|a| self.r.bitmap(a));
                 self.strips.clear();
+                self.fb.bmps.clear();
                 self.drawn = [R::new(0.0, 0.0, WIN_W, WIN_H); 2];
             }
             Err(e) => util::log(&format!("renderer recreate failed: {e}")),
@@ -8533,6 +8622,7 @@ impl App {
             Tab::Calendar => self.draw_calendar_tab(x0, x1, y),
             Tab::System => self.draw_system_tab(x0, x1, y),
             Tab::Weather => self.draw_weather_tab(x0, x1, y),
+            Tab::Football => self.draw_football_tab(x0, x1, y),
             Tab::Shelf => self.draw_shelf_tab(x0, x1, y),
             Tab::Dex => self.draw_dex_tab(x0, x1, y),
             Tab::Battle => self.draw_battle_tab(x0, x1, y),
@@ -9782,6 +9872,19 @@ unsafe fn context_menu(hwnd: HWND) {
     }
 }
 
+/// Of the buttons under (x, y), the smallest: a button inside another wins over it (the
+/// first one listed, where two are the same size).
+fn innermost(buttons: &[(R, Btn)], x: f32, y: f32) -> Option<Btn> {
+    let mut best: Option<(f32, Btn)> = None;
+    for (r, b) in buttons {
+        let area = r.w() * r.h();
+        if r.contains(x, y) && best.is_none_or(|(a, _)| area < a) {
+            best = Some((area, *b));
+        }
+    }
+    best.map(|(_, b)| b)
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if util::demo()
         && matches!(
@@ -9821,7 +9924,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_APP_APPBAR => {
             if wp.0 as u32 == ABN_FULLSCREENAPP {
-                with_app(|a| a.set_fullscreen(lp.0 != 0));
+                with_app(|a| {
+                    a.each_view(|v| v.refresh_fullscreen());
+                });
             }
             return LRESULT(0);
         }
@@ -9977,7 +10082,8 @@ pub fn run() -> Result<()> {
             None,
         );
 
-        let _single = CreateMutexW(None, true, w!("Local\\PocketIsleSingleton"))?;
+        // The demo runs beside your island (for pictures), so it has a lock of its own.
+        let _single = CreateMutexW(None, true, if util::demo() { w!("Local\\PocketIsleDemo") } else { w!("Local\\PocketIsleSingleton") })?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             // Already running: open that island instead of quietly doing nothing.
             if let Ok(h) = FindWindowW(CLASS, None) {
@@ -10004,7 +10110,7 @@ pub fn run() -> Result<()> {
 
         let p = placement(&theme, &cfg);
         let demo = util::demo();
-        if demo {
+        if demo && crate::demo::screen().is_none() {
             crate::demo::backdrop(p.x, p.y, p.pw, p.ph);
         }
         let hwnd = CreateWindowExW(
@@ -10036,6 +10142,7 @@ pub fn run() -> Result<()> {
         }
         crate::brightness::spawn();
         let usage_tx = if demo { std::sync::mpsc::channel().0 } else { usage::spawn(cfg.usage()) };
+        let fb = football_ui::Fb::new(cfg.football);
         sysinfo::spawn();
         if !demo {
             crate::privacy::spawn();
@@ -10140,7 +10247,6 @@ pub fn run() -> Result<()> {
             legend_page: 0,
             battle: None,
             battle_strips: HashMap::new(),
-            side_strips: HashMap::new(),
             team_pick: None,
             pick_page: 0,
             league_region: 0,
@@ -10229,6 +10335,7 @@ pub fn run() -> Result<()> {
             usage: Vec::new(),
             usage_alerted: load_alerts(),
             usage_tx,
+            fb,
             cal: Calendar::new(),
             cal_today: Vec::new(),
             cal_next: None,
@@ -10279,7 +10386,11 @@ pub fn run() -> Result<()> {
                         a.dex.buddy = p;
                     }
                 }
-                SetTimer(Some(main_hwnd()), T_DEMO, 1500, None);
+                // A still of one panel (see demo::screen) holds it open instead of the tour.
+                if crate::demo::screen().is_none() {
+                    SetTimer(Some(main_hwnd()), T_DEMO, 1500, None);
+                }
+                a.fb_demo();
             }
             a.restore_visitor();
             a.ensure_daily();
@@ -10380,4 +10491,21 @@ fn companion(c: Rgba) -> Rgba {
         _ => (v, p, q),
     };
     Rgba { r, g, b, a: c.a }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use football_ui::FbBtn;
+
+    #[test]
+    fn a_button_inside_a_row_gets_the_click() {
+        // A league row that lights up as a whole, its Follow button on the right.
+        let row = (R::new(0.0, 0.0, 800.0, 36.0), Btn::Fb(FbBtn::Hover(3000)));
+        let follow = (R::new(690.0, 7.0, 790.0, 29.0), Btn::Fb(FbBtn::LeagueHit(0)));
+        let buttons = [row, follow];
+        assert_eq!(innermost(&buttons, 740.0, 18.0), Some(Btn::Fb(FbBtn::LeagueHit(0))));
+        assert_eq!(innermost(&buttons, 100.0, 18.0), Some(Btn::Fb(FbBtn::Hover(3000))));
+        assert_eq!(innermost(&buttons, 100.0, 80.0), None);
+    }
 }

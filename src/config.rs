@@ -130,6 +130,12 @@ pub struct Config {
     /// Peek out when the CPU or GPU has been running hot for a while (the GPU at
     /// `heat_gpu_c` °C or more for a minute), naming the app doing most of the work.
     pub heat_peek: bool,
+    /// The Football tab: your favourite team and the clubs, countries and leagues you follow
+    /// (live scores, fixtures, results and tables, from ESPN).
+    pub football: bool,
+    /// Cards for your teams' matches: kick-off, goals, red cards, full time, and 15 minutes
+    /// before your favourite team kicks off.
+    pub football_cards: bool,
     pub heat_gpu_c: u32,
     /// Wallpaper Engine (Steam) users: each morning every screen gets a different wallpaper
     /// from your own library (rated Everyone, none shown lately).
@@ -236,6 +242,8 @@ impl Default for Config {
             outbreaks: true,
             raids: true,
             heat_peek: true,
+            football: true,
+            football_cards: true,
             heat_gpu_c: 85,
             daily_wallpaper: true,
         }
