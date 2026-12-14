@@ -1,7 +1,7 @@
 //! Panels beside the island: two small windows at the top of the main screen that show a
 //! glance of what's going on. "wings" sit right beside the pill (your Claude and Codex
 //! limits and what's next; the song in place of the limits while music plays), "corners"
-//! float at the screen's far edges (your team on the left, the PC on the right). They hide
+//! float at the screen's far edges (your football on the left, the PC on the right). They hide
 //! while the island is open or busy. A click opens a panel in place, grown into its own
 //! small island with what the matching tab shows; it closes when you click it again or move
 //! away. "both" shows the wings and the corners together, and between them how hot the PC is
@@ -42,7 +42,7 @@ pub(super) enum SideKind {
     Limits,
     Next,
     Song,
-    Team,
+    Ball,
     Machine,
     Temp,
     Devices,
@@ -54,7 +54,7 @@ impl SideKind {
             SideKind::Limits => 214.0,
             SideKind::Next => 222.0,
             SideKind::Song => 236.0,
-            SideKind::Team => 330.0,
+            SideKind::Ball => 330.0,
             SideKind::Machine => 318.0,
             SideKind::Temp => 118.0,
             SideKind::Devices => 130.0,
@@ -85,7 +85,7 @@ impl SideKind {
             SideKind::Limits => 470.0,
             SideKind::Next => 450.0,
             SideKind::Song => 420.0,
-            SideKind::Team | SideKind::Machine => EXP_W,
+            SideKind::Ball | SideKind::Machine => EXP_W,
             SideKind::Temp => 500.0,
             SideKind::Devices => 420.0,
         }
@@ -102,7 +102,7 @@ impl SideKind {
             Tab::Media => Some(SideKind::Song),
             Tab::Usage => Some(SideKind::Limits),
             Tab::Calendar => Some(SideKind::Next),
-            Tab::Dex => Some(SideKind::Team),
+            Tab::Football => Some(SideKind::Ball),
             Tab::System => Some(SideKind::Machine),
             _ => None,
         }
@@ -113,7 +113,7 @@ impl SideKind {
             SideKind::Limits => Tab::Usage,
             SideKind::Next => Tab::Calendar,
             SideKind::Song => Tab::Media,
-            SideKind::Team => Tab::Dex,
+            SideKind::Ball => Tab::Football,
             SideKind::Machine => Tab::System,
             SideKind::Temp => Tab::System,
             SideKind::Devices => Tab::Power,
@@ -160,8 +160,6 @@ pub(super) struct Side {
     warm: bool,
     /// Where its window was last put, to move it only when that changes.
     pos: (i32, i32, i32, i32),
-    /// The team's sprite frames last drawn.
-    frames: Vec<usize>,
     /// The areas the last two pictures changed (None: all of it). A picture redraws what it
     /// changes plus those, so both swap-chain buffers end up current.
     drew: [Option<R>; 2],
@@ -352,6 +350,11 @@ pub(super) unsafe extern "system" fn side_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             with_app(|a| a.with_side(hwnd, |a| a.side_move(hwnd, lp)));
             return LRESULT(0);
         }
+        WM_MOUSEWHEEL if !util::demo() => {
+            let delta = ((wp.0 >> 16) & 0xffff) as u16 as i16;
+            with_app(|a| a.with_side(hwnd, |a| a.side_wheel(hwnd, delta)));
+            return LRESULT(0);
+        }
         WM_MOUSELEAVE if !util::demo() => {
             with_app(|a| a.with_side(hwnd, |a| a.side_left(hwnd)));
             return LRESULT(0);
@@ -484,7 +487,6 @@ impl App {
                     hover_since: None,
                     warm: false,
                     pos: (0, 0, 0, 0),
-                    frames: Vec::new(),
                     drew: [None, None],
                 }),
                 Err(e) => {
@@ -518,6 +520,10 @@ impl App {
     /// A side panel shows this tab (opened in place), so the island beside it
     /// leaves it out. Usage stays while there are no limits to show beside it (signed out).
     pub(super) fn tab_on_side(&self, tab: Tab) -> bool {
+        // Turned off in the settings: as good as elsewhere.
+        if tab == Tab::Football && !self.cfg.football {
+            return true;
+        }
         if self.sides.is_empty() {
             return false;
         }
@@ -526,7 +532,7 @@ impl App {
         match tab {
             Tab::Usage => wings && self.has_limits(),
             Tab::Calendar | Tab::Media => wings,
-            Tab::Dex | Tab::System => corners,
+            Tab::Football | Tab::System => corners,
             _ => false,
         }
     }
@@ -538,7 +544,7 @@ impl App {
         } else {
             vec![has_limits.then_some(SideKind::Limits), Some(SideKind::Next)]
         };
-        let corners = vec![Some(SideKind::Team), Some(SideKind::Machine)];
+        let corners = vec![self.fb.tx.is_some().then_some(SideKind::Ball), Some(SideKind::Machine)];
         // Between them: how hot it's running, and your Bluetooth devices.
         let gaps = vec![Some(SideKind::Temp), Some(SideKind::Devices)];
         match self.side_mode() {
@@ -570,7 +576,7 @@ impl App {
         let bottom = self.neck + self.pill_h;
         let px = |v: f32| (v * s).round() as i32;
         match kind {
-            SideKind::Team | SideKind::Machine => {
+            SideKind::Ball | SideKind::Machine => {
                 let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
                 unsafe {
                     let _ = GetMonitorInfoW(self.monitor, &mut mi);
@@ -618,7 +624,7 @@ impl App {
 
     /// A panel is fading, or shows something that moves (the music's bars).
     pub(super) fn sides_busy(&self) -> bool {
-        self.side_open.is_some() || self.sides.iter().any(|s| s.hover_since.is_some() || !s.alpha.settled() || !s.open.settled() || (s.shown && s.spec.is_some_and(|p| p.kind == SideKind::Song) && self.playing && self.cfg.animate_equalizer) || (s.shown && s.spec.is_some_and(|p| p.kind == SideKind::Team) && self.team_moves()))
+        self.side_open.is_some() || self.sides.iter().any(|s| s.hover_since.is_some() || !s.alpha.settled() || !s.open.settled() || (s.shown && s.spec.is_some_and(|p| p.kind == SideKind::Song) && self.playing && self.cfg.animate_equalizer))
     }
 
     /// Draw the panels that changed; how long until they want another frame (None = not
@@ -682,6 +688,27 @@ impl App {
             let kind = self.sides[i].spec.map(|p| p.kind);
             if let Some(kind) = kind.filter(|_| wanted && self.sides[i].shown && self.side_open.map(|(j, _)| j) != Some(i)) {
                 self.open_side(i, kind);
+            }
+        }
+        // The sports glance turns on by itself, unless it's open, under the pointer, or the
+        // island is showing Sports.
+        let sports_open = self.expanded && self.tab == SideKind::Ball.tab();
+        if let Some(i) = self.sides.iter().position(|s| s.shown && s.spec.is_some_and(|p| p.kind == SideKind::Ball)) {
+            // Its time starts with the first frame it's shown.
+            self.fb.glance_turned.get_or_insert_with(Instant::now);
+            let still = self.side_open.is_some_and(|(j, _)| j == i) || self.sides[i].tracking || !wanted;
+            match self.fb_glance_turn_in(sports_open).filter(|_| !still) {
+                Some(left) if left.is_zero() => {
+                    self.fb_glance_advance();
+                    self.sides[i].key.clear();
+                    let next = self.fb_glance_turn_in(sports_open).unwrap_or(Duration::from_secs(8));
+                    wait = Some(wait.unwrap_or(u32::MAX).min(next.as_millis() as u32));
+                }
+                Some(left) => wait = Some(wait.unwrap_or(u32::MAX).min(left.as_millis() as u32 + 1)),
+                None => {
+                    // Paused: it waits its full time again once let go.
+                    self.fb.glance_turned = Some(Instant::now());
+                }
             }
         }
         let mut specs: Vec<Option<Spec>> = Vec::new();
@@ -800,34 +827,26 @@ impl App {
             // Again once it has opened (its page is set up then), while it has barely moved.
             let warm = (side.hover_since.is_some() || side.open.t > 0.0) && !side.warm && side.open.v < 0.3;
             let opened = side.open.v > 0.002;
-            let team = if p.kind == SideKind::Team && side.open.v < 0.5 { self.team_next_frame() } else { None };
             let moving = (p.kind == SideKind::Song && self.playing && self.cfg.animate_equalizer) || opened;
             let key = format!("{:?}{:.3}{}{:?}", p.kind, side.alpha.v, self.side_key(p.kind), side.hot);
-            let frames = if team.is_some() { self.team_frames() } else { Vec::new() };
             let changed = dirty || moving || warm || key != side.key;
-            if changed || frames != side.frames {
-                // Only the sprites moved: redraw and present just their strip (much less work
-                // for the software rasteriser, and a smaller present that holds up the island
-                // less), once both buffers hold the rest of the panel.
+            if changed {
                 // What this picture changes: everything when what it shows changed, otherwise
                 // just the panel's surface while it grows (the window is already its opened
-                // size) or the team's sprites. Redrawing and presenting only that is much less
-                // work for the software rasteriser, and holds up the island less.
+                // size). Redrawing and presenting only that is much less work for the
+                // software rasteriser, and holds up the island less.
                 let whole_change = changed && !(moving && !dirty && !warm && key == side.key) || side.alpha.v < 0.999;
                 let need = if whole_change {
                     None
-                } else if moving {
+                } else {
                     let b = p.body;
                     Some(R::new(b.x0 - SHOULDER - 4.0, b.y0 - 4.0, b.x1 + SHOULDER + 4.0, b.y1 + 4.0))
-                } else {
-                    Some(team_strip(&p, self.side_party().len()))
                 };
                 let area = match (need, side.drew[0], side.drew[1]) {
                     (Some(a), Some(b), Some(c)) => Some(a.union(&b).union(&c)),
                     _ => None,
                 };
                 side.drew = [need, side.drew[0]];
-                side.frames = frames;
                 side.warm |= warm;
                 side.key = key;
                 std::mem::swap(&mut self.r, &mut side.r);
@@ -850,9 +869,8 @@ impl App {
             let next = if !side.alpha.settled() || !side.open.settled() {
                 Some(0)
             } else if opened {
-                Some(50)
-            } else if let Some(ms) = team {
-                Some(ms)
+                // Every refresh while the Football list glides, else 20 a second.
+                Some(if p.kind == SideKind::Ball && self.fb_scrolling() { 8 } else { 50 })
             } else if moving {
                 Some(42)
             } else {
@@ -873,7 +891,7 @@ impl App {
             SideKind::Limits => self.usage.iter().map(|u| format!("{}{:?}", u.provider, u.limits.first().map(|l| (l.used * 100.0).round()))).collect(),
             SideKind::Next => format!("{:?}{:?}", self.side_next, self.cal_next.as_ref().map(|c| &c.0)),
             SideKind::Song => format!("{:?}{}", self.media.as_ref().map(|m| (&m.title, &m.artist)), self.art_bmp.is_some()),
-            SideKind::Team => format!("{}{}{:?}", self.dex.xp, self.dex.daily.list.iter().filter(|c| c.done()).count(), self.side_party()),
+            SideKind::Ball => self.fb_glance_key(),
             SideKind::Temp => format!("{:?}", self.sys.as_ref().and_then(|s| s.gpu.as_ref()).and_then(|g| g.temp)),
             SideKind::Devices => format!("{:?}", devices_list()),
             SideKind::Machine => match &self.sys {
@@ -889,10 +907,19 @@ impl App {
         let (x, y) = self.logical(lp);
         if self.side_open.is_some_and(|(j, _)| j == i) {
             // Open: a button does what it does on the island; anywhere else closes it.
-            match self.sides[i].buttons.iter().find(|(r, _)| r.contains(x, y)).map(|(_, b)| *b) {
+            // The innermost button: a Follow button wins over the row it sits on.
+            match super::innermost(&self.sides[i].buttons, x, y) {
                 Some(b) => self.press(b),
                 None => self.side_open = None,
             }
+            self.sides[i].key.clear();
+            self.dirty = true;
+            return;
+        }
+        // The glance's ‹ ›: step, and stay closed.
+        if let Some(b) = super::innermost(&self.sides[i].buttons, x, y).filter(|b| Self::fb_glance_btn(*b)) {
+            self.press(b);
+            self.sides[i].hover_since = None;
             self.sides[i].key.clear();
             self.dirty = true;
             return;
@@ -953,9 +980,34 @@ impl App {
         if self.side_open.is_some_and(|(j, _)| j == i) {
             self.side_close_at = None;
         }
-        let hot = self.sides[i].buttons.iter().find(|(r, _)| r.contains(x, y)).map(|(_, b)| *b);
+        let hot = super::innermost(&self.sides[i].buttons, x, y);
         if hot != self.sides[i].hot {
+            let open = self.side_open.is_some_and(|(j, _)| j == i);
+            // Resting on the glance's ‹ › doesn't open the panel; moving off them does again.
+            if !open && hot.is_some_and(Self::fb_glance_btn) {
+                self.sides[i].hover_since = None;
+            } else if !open && self.sides[i].hot.is_some_and(Self::fb_glance_btn) {
+                self.sides[i].hover_since = Some(Instant::now());
+            }
             self.sides[i].hot = hot;
+            self.dirty = true;
+        }
+    }
+
+    /// The wheel over an opened Football panel turns its pages; over its closed glance, on to
+    /// the next of what you follow (and the pointer's rest starts again, so it stays closed).
+    fn side_wheel(&mut self, hwnd: HWND, delta: i16) {
+        let Some(i) = self.sides.iter().position(|s| s.hwnd == hwnd) else { return };
+        let ball = self.sides[i].spec.is_some_and(|p| p.kind == SideKind::Ball);
+        if self.side_open == Some((i, SideKind::Ball)) {
+            if self.fb_wheel(delta) {
+                self.sides[i].key.clear();
+            }
+        } else if ball && self.side_open.is_none_or(|(j, _)| j != i) && self.fb_glance_wheel(delta) {
+            if self.sides[i].hover_since.is_some() {
+                self.sides[i].hover_since = Some(Instant::now());
+            }
+            self.sides[i].key.clear();
             self.dirty = true;
         }
     }
@@ -1003,7 +1055,7 @@ impl App {
             Tab::Usage => self.draw_usage_tab(x0, x1, y),
             Tab::Calendar => self.draw_calendar_tab(x0, x1, y),
             Tab::Media => self.draw_media_tab(x0, x1, y),
-            Tab::Dex => self.draw_dex_tab(x0, x1, y),
+            Tab::Football => self.draw_football_tab(x0, x1, y),
             Tab::System => self.draw_system_tab(x0, x1, y),
             _ => {}
         }
@@ -1037,7 +1089,7 @@ impl App {
                 SideKind::Limits => self.side_limits(c),
                 SideKind::Next => self.side_next_up(c),
                 SideKind::Song => self.side_song(c, t),
-                SideKind::Team => self.side_team(c),
+                SideKind::Ball => self.fb_glance(c),
                 SideKind::Machine => self.side_machine(c),
                 SideKind::Temp => self.side_temp(c),
                 SideKind::Devices => self.side_devices(c),
@@ -1181,96 +1233,6 @@ impl App {
 
     /// A team member's animated sprite for the panel: (bitmap, this frame's source, width,
     /// height). Loaded and sized once per Pokémon.
-    fn team_frame(&mut self, name: &str) -> Option<(ID2D1Bitmap1, R, f32, f32)> {
-        const BOX: f32 = 28.0;
-        let stale = match self.side_strips.get(name) {
-            None => true,
-            Some(Some(sp)) => sp.scale != self.scale,
-            Some(None) => false,
-        };
-        if stale {
-            let s = self.load_sprite_sized(name, BOX, 30.0);
-            self.side_strips.insert(name.to_string(), s);
-        }
-        let sp = self.side_strips.get(name)?.as_ref()?;
-        let i = if self.cfg.animate_equalizer { pokemon::frame_at(&sp.delays, team_clock()) } else { 0 };
-        Some((sp.bmp.clone(), R::xywh(i as f32 * sp.fw, 0.0, sp.fw, sp.fh), sp.dw, sp.dh))
-    }
-
-    /// The frame each team member shows now (redrawn only when one changes).
-    fn team_frames(&self) -> Vec<usize> {
-        if !self.cfg.animate_equalizer {
-            return Vec::new();
-        }
-        let ms = team_clock();
-        self.side_party().iter().filter_map(|n| self.side_strips.get(n)?.as_ref()).map(|s| pokemon::frame_at(&s.delays, ms)).collect()
-    }
-
-    /// The team's sprites move (only those that have more than one frame).
-    fn team_moves(&self) -> bool {
-        self.cfg.animate_equalizer && self.side_party().iter().any(|n| self.side_strips.get(n).is_some_and(|s| s.as_ref().is_some_and(|s| s.delays.len() > 1)))
-    }
-
-    /// Milliseconds until one of the team's sprites shows its next frame (at most 20 a
-    /// second: six sprites with their own timings would otherwise redraw it every refresh).
-    fn team_next_frame(&self) -> Option<u32> {
-        if !self.cfg.animate_equalizer {
-            return None;
-        }
-        let ms = now_ms();
-        self.side_party()
-            .iter()
-            .filter_map(|n| self.side_strips.get(n)?.as_ref())
-            .filter(|s| s.delays.len() > 1)
-            .map(|s| pokemon::ms_to_next_frame(&s.delays, ms).clamp(TEAM_FRAME_MS, 1000) as u32)
-            .min()
-    }
-
-    /// The team as the Battle tab shows it: each Pokémon at the stage that fits your level.
-    fn side_party(&self) -> Vec<String> {
-        let lv = self.dex.level();
-        self.party(false).iter().map(|n| pokemon::stage_at(n, lv)).collect()
-    }
-
-    fn side_team(&mut self, c: R) {
-        let th = self.theme.clone();
-        let (l1, l2) = (c.cy() - 7.0, c.cy() + 8.0);
-        let mut x = c.x0 - 2.0;
-        let s = self.scale;
-        let snap = |v: f32| (v * s).round() / s;
-        for name in self.side_party() {
-            if let Some((bmp, src, dw, dh)) = self.team_frame(&name) {
-                let d = R::xywh(snap(x + (30.0 - dw) / 2.0), snap(c.cy() - dh / 2.0), snap(dw), snap(dh));
-                self.r.sprite_flip(&bmp, d, src, true, false, 1.0);
-            } else if let Some((bmp, w, h)) = self.dex_thumb(&name) {
-                let k = (28.0 / h).min(30.0 / w);
-                let (dw, dh) = (w * k, h * k);
-                let d = R::xywh(x + (30.0 - dw) / 2.0, c.cy() - dh / 2.0, dw, dh);
-                self.r.sprite_flip(&bmp, d, R::xywh(0.0, 0.0, w, h), true, false, 1.0);
-            }
-            x += 32.0;
-        }
-        x += 6.0;
-        let lvl = self.dex.level();
-        let (a, b) = (crate::dex::xp_at(lvl), crate::dex::xp_at(lvl + 1));
-        let frac = if lvl >= 100 { 1.0 } else { self.dex.xp.saturating_sub(a) as f32 / (b - a).max(1) as f32 };
-        self.side_text(&format!("Lv {lvl}"), x, x + 64.0, l1, 11.5, 600, th.text, Align::Left);
-        self.side_bar(x, x + 60.0, l2, frac, LEAF);
-        x += 72.0;
-        let list = &self.dex.daily.list;
-        let (done, all) = (list.iter().filter(|c| c.done()).count(), list.len());
-        if all > 0 {
-            let col = if done == all { LEAF } else { th.text };
-            let s = format!("{done}/{all}");
-            let sw = self.text_width_at(&s, 11.5, 600);
-            self.side_text(&s, x, c.x1, l1, 11.5, 600, col, Align::Left);
-            if done == all {
-                self.r.icon(G_CHECK, R::new(x + sw + 2.0, l1 - 9.0, x + sw + 16.0, l1 + 9.0), 11.0, LEAF);
-            }
-            self.side_text("today", x, c.x1, l2, 10.5, 400, th.subtext, Align::Left);
-        }
-    }
-
     fn ping_now(&self) -> Option<u32> {
         ping_ms().or_else(|| self.sys.as_ref().and_then(|s| s.ping))
     }
@@ -1510,22 +1472,3 @@ impl App {
         self.side_text(word, x + 22.0, c.x1 + 6.0, l2, 10.5, 600, col, Align::Left);
     }
 }
-
-/// Milliseconds on the wall clock, for sprite frames.
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
-
-/// Where the team's sprites sit in its panel (with a pixel to spare).
-fn team_strip(p: &Spec, n: usize) -> R {
-    let (x0, cy) = (p.closed.x0 + 14.0 - 2.0, p.closed.y0 + p.glance_h / 2.0);
-    R::new(x0 - 1.0, cy - 16.0, x0 + 32.0 * n as f32 + 1.0, cy + 16.0)
-}
-
-/// The team's clock, in steps of TEAM_FRAME_MS so it's redrawn at most that often.
-fn team_clock() -> u64 {
-    now_ms() / TEAM_FRAME_MS * TEAM_FRAME_MS
-}
-
-/// The fewest milliseconds between redraws of the moving team.
-const TEAM_FRAME_MS: u64 = 50;

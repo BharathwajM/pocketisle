@@ -424,6 +424,11 @@ fn fetch_claude() -> Fetch {
 
 /// One HTTPS GET with WinHTTP (system proxy settings). Returns (status, body).
 pub fn https_get(host: &str, path: &str, headers: String) -> Result<(u32, Vec<u8>), String> {
+    https_get_capped(host, path, headers, 1 << 20)
+}
+
+/// As `https_get`, reading at most `cap` bytes of the body.
+pub fn https_get_capped(host: &str, path: &str, headers: String, cap: usize) -> Result<(u32, Vec<u8>), String> {
     struct H(*mut core::ffi::c_void);
     impl Drop for H {
         fn drop(&mut self) {
@@ -443,6 +448,10 @@ pub fn https_get(host: &str, path: &str, headers: String) -> Result<(u32, Vec<u8
                 return Err("network unavailable".to_string());
             }
             let _ = WinHttpSetTimeouts(s.0, 10_000, 10_000, 10_000, 15_000);
+            // Ask for gzip and have WinHTTP unpack it: a tenth of the bytes over the wire (the
+            // cap still counts the unpacked body). Windows 8.1 on; older ones just say no.
+            let flags = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
+            let _ = WinHttpSetOption(Some(s.0 as *const _), WINHTTP_OPTION_DECOMPRESSION, Some(&flags.to_ne_bytes()));
             let c = H(WinHttpConnect(s.0, &HSTRING::from(host), INTERNET_DEFAULT_HTTPS_PORT, 0));
             if c.0.is_null() {
                 return Err("can't reach server".to_string());
@@ -451,7 +460,10 @@ pub fn https_get(host: &str, path: &str, headers: String) -> Result<(u32, Vec<u8
             if r.0.is_null() {
                 return Err("request failed".to_string());
             }
-            WinHttpSendRequest(r.0, Some(&hdr), None, 0, 0, 0).map_err(|_| "offline or server unreachable".to_string())?;
+            // No headers: pass none (an empty slice is a dangling pointer WinHTTP would read
+            // as a null-terminated string).
+            let hdr_arg = if hdr.is_empty() { None } else { Some(&hdr[..]) };
+            WinHttpSendRequest(r.0, hdr_arg, None, 0, 0, 0).map_err(|_| "offline or server unreachable".to_string())?;
             WinHttpReceiveResponse(r.0, std::ptr::null_mut()).map_err(|_| "no response".to_string())?;
             let mut status = 0u32;
             let mut len = 4u32;
@@ -477,7 +489,7 @@ pub fn https_get(host: &str, path: &str, headers: String) -> Result<(u32, Vec<u8
                     break;
                 }
                 body.truncate(start + read as usize);
-                if read == 0 || body.len() > (1 << 20) {
+                if read == 0 || body.len() > cap {
                     break;
                 }
             }
